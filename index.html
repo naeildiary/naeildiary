@@ -269,6 +269,14 @@ async function openPhoto(d){
  };
  draw();panel.querySelector(".shead button").focus({preventScroll:true});
 }
+/* 다 쓰면 퍼즐 화면으로 돌아가서 조각이 채워지는 걸 보여줘요 */
+function doneRow(next){
+ const msg=el("p",{class:"small",role:"status",style:"text-align:center"});
+ return[btn("✓ 작성 완료",()=>{
+  if(!rec(day).real&&!rec(next).pred){msg.textContent="한 줄만 적고 눌러 주세요.";return}
+  writing=false;tab="today";month=day.slice(0,7);arrived=rec(day).real?day:"";render();scrollTo(0,0)
+ },{class:"big",style:"display:block;width:100%;margin-top:14px"}),msg];
+}
 function todayView(){
  if(!writing)return boardView();
  const r=rec(day),next=add(day,1),q1=asked(day),q2=asked(next),isNow=day===today,fresh=isNow&&!r.pred&&!r.real;
@@ -283,7 +291,7 @@ function todayView(){
    el("p",{class:"lab"},"오늘의 기분"),el("div",{class:"row"},...["😊","🥰","😌","😐","😢","😤"].map(e=>btn(e,()=>{const x=data.days[day]=data.days[day]||{};x.mood=x.mood===e?"":e;save();render()},{"aria-pressed":r.mood===e,"aria-label":"기분 "+e}))),el("p",{class:"lab"},"상상과 비교하면"),chips,
    el("p",{class:"lab"},"예상과 달랐던 점, 새롭게 발견한 점"),field(day,"found","한두 줄이면 충분해요"))),
   paper(next,el("section",{class:"card night"},el("h2",{},isNow?"내일 일기":"다음 날의 내일 일기"),el("p",{class:"small"},label(next)),holidays(next).length?el("p",{class:"small"},holidays(next).map(h=>h.i+" "+h.n).join(" · ")+(isNow?" 전날 밤이에요.":" 전날의 일기예요.")):null,el("p",{class:"q"+(popped?" pop":""),"aria-live":"polite"},q2||"질문 없이, 떠오르는 내일을 적어 보세요."),...chooser(next),
-   area("pred-"+next,rec(next).pred,"내일 있을 일을 겪은 것처럼 써 보세요",v=>{const x=data.days[next]=data.days[next]||{},was=!!x.pred;x.pred=v;if(v.trim())earn(add(next,-1));if(x.q===undefined)x.q=q2;})))];
+   area("pred-"+next,rec(next).pred,"내일 있을 일을 겪은 것처럼 써 보세요",v=>{const x=data.days[next]=data.days[next]||{},was=!!x.pred;x.pred=v;if(v.trim())earn(add(next,-1));if(x.q===undefined)x.q=q2;}),...doneRow(next)))];
  popped=false;
  if(fresh){const[pic,date,today_,night]=out;return[el("p",{class:"hint"},"오늘 있었던 일을 한 줄 적으면 첫 조각이 맞춰져요."),pic,date,today_,night]}
  return out;
