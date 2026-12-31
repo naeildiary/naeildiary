@@ -128,7 +128,7 @@ input[type=search]{width:100%;font:inherit;border:0;border-radius:999px;backgrou
 <div id="start" role="dialog" aria-label="시작화면">
  <div class="quick"><button type="button" aria-label="달력" onclick="openSheet('cal')">📅</button><button type="button" aria-label="메모장" onclick="openSheet('memo')">📝</button><button type="button" aria-label="저금통" onclick="openSheet('pig')">🐷</button></div>
  <canvas id="room" role="img"></canvas>
- <div class="top"><h2>내일 일기</h2><p id="when"></p><p id="hello"></p><div class="wx" id="wx" role="group" aria-label="오늘 날씨"></div><button type="button" class="alt" id="locate" style="margin-top:6px">📍 현재 위치 날씨 쓰기</button><p id="wxmsg" role="status" style="font-size:12px"></p></div>
+ <div class="top"><h2>내일 일기</h2><p id="when"></p><p id="clock" style="font-size:15px;margin:2px 0"></p><p id="hello"></p><div class="wx" id="wx" role="group" aria-label="오늘 날씨"></div><button type="button" class="alt" id="locate" style="margin-top:6px">📍 내 위치 날씨 보기</button><p id="wxmsg" role="status" style="font-size:12px"></p></div>
  <div class="bottom">
   <div id="deco" hidden></div>
   <button type="button" class="alt" id="decoBtn" aria-expanded="false" aria-controls="deco">🪴 방 꾸미기</button>
@@ -946,5 +946,142 @@ openStart();
 try{if(!localStorage.getItem(IKEY))showIntro()}catch(e){showIntro()}
 </script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script>
+<script>/* 시작 화면 시계 */(()=>{const c=document.getElementById("clock"),t=()=>{c.textContent=new Date().toLocaleTimeString("ko-KR",{hour:"numeric",minute:"2-digit"})};t();setInterval(t,1000)})();</script>
+<script>
+/* 구글 로그인으로 저장하기 (GitHub에 올린 버전에서만 써요) */
+(function(){
+const CONFIG={apiKey:"AIzaSyALqDhWlXjVe9spvqXKPwoyyACD7DqgJDo",authDomain:"naeildiary.firebaseapp.com",projectId:"naeildiary",storageBucket:"naeildiary.firebasestorage.app",messagingSenderId:"151992321030",appId:"1:151992321030:web:aae8b16f2ad449fbc5ef87"};
+const BASE="https://www.gstatic.com/firebasejs/13.5.1/firebase-",SKEY="naeil-diary-sync";
+let meta={uid:"",version:0,dirty:false,photos:[]},user=null,state="",timer=0,busy=false,ready=false,note=null,F=null,auth=null,db=null,loadFail=false;
+try{Object.assign(meta,JSON.parse(localStorage.getItem(SKEY)))}catch(e){}
+const keep=()=>{try{localStorage.setItem(SKEY,JSON.stringify(meta))}catch(e){}};
+const say=t=>{state=t;if(note)note.textContent=t};
+const isObj=v=>v&&typeof v==="object"&&!Array.isArray(v);
+const empty=v=>v===undefined||v===null||v===""||v===false;
+/* 두 곳의 기록을 합쳐요. 같은 칸을 둘 다 적었으면 이 기기 것을 남겨요 */
+function merge(mine,theirs){
+ if(empty(mine))return theirs===undefined?mine:theirs;
+ if(Array.isArray(mine)&&Array.isArray(theirs)){const id=x=>JSON.stringify(x&&x.done!==undefined?x.t:x),seen=new Set(mine.map(id));return mine.concat(theirs.filter(x=>!seen.has(id(x))))}
+ if(isObj(mine)&&isObj(theirs)){const o={...theirs};for(const k in mine)o[k]=merge(mine[k],theirs[k]);return o}
+ return mine;
+}
+/* 마지막으로 맞춘 내용(base)과 비교해서, 바꾼 쪽의 것을 살려요 */
+const BKEY=SKEY+"-base",same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const base=()=>{try{return JSON.parse(localStorage.getItem(BKEY))||undefined}catch(e){}};
+const keepBase=d=>{try{localStorage.setItem(BKEY,JSON.stringify(d))}catch(e){}};
+function merge3(old,mine,theirs){
+ if(old===undefined)return merge(mine,theirs);
+ if(same(mine,old))return theirs;
+ if(same(theirs,old)||same(mine,theirs))return mine;
+ if(isObj(mine)&&isObj(theirs)){const b=isObj(old)?old:{},o={};for(const k of new Set([...Object.keys(mine),...Object.keys(theirs)])){const v=merge3(b[k],mine[k],theirs[k]);if(v!==undefined)o[k]=v}return o}
+ return merge(mine,theirs);
+}
+const hasRecords=d=>Object.keys(d.days||{}).length||(d.money||[]).length||Object.keys(d.plans||{}).length||d.letter||d.vision;
+function put(next){
+ data=Object.assign(blank(),next);
+ try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}
+ const typing=document.activeElement&&/TEXTAREA|INPUT/.test(document.activeElement.tagName);
+ if(!typing){render();if(!S("start").hidden)paintStart()}
+}
+const diaryRef=()=>F.doc(db,"users",user.uid,"app","diary");
+const photoRef=d=>F.doc(db,"users",user.uid,"photos",d);
+const read=snap=>snap.exists()?{version:snap.data().version,data:JSON.parse(snap.data().json)}:null;
+
+/* ---- 사진 ---- */
+const localLoad=loadPhoto,localKeep=keepPhoto,checked=new Set();
+async function sendPhoto(d){
+ if(!meta.photos.includes(d)){meta.photos.push(d);keep()}
+ if(!user||!ready)return;
+ try{const url=await localLoad(d);await F.setDoc(photoRef(d),{url});meta.photos=meta.photos.filter(x=>x!==d);keep()}catch(e){say("사진을 아직 서버에 올리지 못했어요. 이 기기에는 남아 있어요.")}
+}
+loadPhoto=async function(d){
+ if(user&&ready&&!checked.has(d)&&!meta.photos.includes(d)){
+  checked.add(d);
+  try{const s=await F.getDoc(photoRef(d));if(s.exists())await localKeep(d,s.data().url)}catch(e){checked.delete(d)}
+ }
+ return localLoad(d);
+};
+keepPhoto=async function(d,url){const ok=await localKeep(d,url);sendPhoto(d);return ok};
+const localPhotoDays=()=>photoStore("readonly",s=>s.getAllKeys()).catch(()=>[]);
+async function clearPhotos(){for(const k in photos)delete photos[k];checked.clear();try{await photoStore("readwrite",s=>s.clear())}catch(e){}}
+
+/* ---- 일기 ---- */
+async function push(){
+ if(!user||!ready)return;if(busy){later();return}
+ busy=true;say("저장하는 중…");
+ try{
+  const sent=JSON.stringify(data);
+  const r=await F.runTransaction(db,async t=>{
+   const remote=read(await t.get(diaryRef())),changed=remote&&remote.version!==meta.version;
+   const next=changed?merge3(base(),JSON.parse(sent),remote.data):JSON.parse(sent),version=(remote?remote.version:0)+1;
+   t.set(diaryRef(),{json:JSON.stringify(next),version,updated:Date.now()});
+   return{next,version,changed};
+  });
+  meta.version=r.version;meta.dirty=JSON.stringify(data)!==sent;
+  if(r.changed)put(merge3(JSON.parse(sent),data,r.next));
+  keepBase(r.next);
+  keep();say("저장했어요");if(meta.dirty)later();
+ }catch(e){say("지금은 서버에 저장하지 못했어요. 이 기기에는 남아 있어요.")}
+ busy=false;
+}
+const later=()=>{clearTimeout(timer);timer=setTimeout(push,1500)};
+async function pull(){
+ if(!user||busy)return;busy=true;
+ try{
+  const r=read(await F.getDoc(diaryRef()));
+  if(meta.uid&&meta.uid!==user.uid){
+   /* 다른 계정이 쓰던 기기: 섞지 않고 따로 보관해요 */
+   try{localStorage.setItem(KEY+"-"+meta.uid,JSON.stringify(data))}catch(e){}
+   await clearPhotos();
+   meta={uid:user.uid,version:r?r.version:0,dirty:false,photos:[]};put(r?r.data:blank());keepBase(r?r.data:blank());
+  }else{
+   const first=!meta.uid;meta.uid=user.uid;
+   if(first){for(const d of await localPhotoDays())if(!meta.photos.includes(d))meta.photos.push(d)}
+   if(!r){meta.version=0;meta.dirty=!!hasRecords(data)}
+   else if(first){meta.dirty=!!hasRecords(data);put(meta.dirty?merge(data,r.data):r.data);meta.version=r.version}
+   else if(r.version!==meta.version){put(meta.dirty?merge3(base(),data,r.data):r.data);meta.version=r.version}
+   if(r)keepBase(r.data);
+  }
+  keep();ready=true;say("저장했어요");
+  checked.clear();for(const k in photos)if(!photos[k])delete photos[k];
+  for(const d of [...meta.photos])await sendPhoto(d);
+  if(!document.activeElement||!/TEXTAREA|INPUT/.test(document.activeElement.tagName))render();
+ }catch(e){say(e&&e.code==="permission-denied"?"저장 권한이 없어요. Firebase 규칙을 확인해 주세요.":"서버에 연결하지 못했어요. 이 기기에는 저장돼요.")}
+ busy=false;if(ready&&meta.dirty)push();
+}
+const localSave=save;
+save=function(){localSave();if(meta.uid){meta.dirty=true;keep()}later()};
+document.addEventListener("visibilitychange",()=>{if(!user)return;if(document.hidden){if(meta.dirty)push()}else pull()});
+addEventListener("online",()=>{if(user)pull()});
+
+/* ---- 설정의 계정 저장 칸 ---- */
+function login(){
+ say("");
+ F.signInWithPopup(auth,new F.GoogleAuthProvider()).catch(e=>{
+  if(e.code==="auth/popup-closed-by-user"||e.code==="auth/cancelled-popup-request")return;
+  say(e.code==="auth/popup-blocked"?"팝업이 막혔어요. 브라우저에서 팝업을 허용해 주세요.":"로그인하지 못했어요. ("+e.code+")");
+ });
+}
+function accountCard(){
+ note=el("p",{class:"small",role:"status"},state);
+ const kids=[el("h2",{},"계정 저장")];
+ if(user)kids.push(el("p",{},user.email),note,btn("로그아웃",async()=>{if(meta.dirty)await push();await F.signOut(auth)},{class:"big"}));
+ else if(F)kids.push(el("p",{},"구글로 로그인하면 휴대폰을 바꿔도 일기를 이어 쓸 수 있어요."),note,btn("구글로 로그인",login,{class:"big"}));
+ else kids.push(el("p",{},loadFail?"지금은 로그인 기능을 불러오지 못했어요. 인터넷을 확인하고 새로고침해 주세요.":"로그인 기능을 불러오는 중이에요."));
+ return el("section",{class:"card"},...kids);
+}
+const baseHelp=VIEWS.help[1];
+VIEWS.help[1]=()=>[accountCard(),...baseHelp()];
+const redraw=()=>{if(tab==="help")render()};
+
+(async()=>{
+ try{
+  const[a,b,c]=await Promise.all([import(BASE+"app.js"),import(BASE+"auth.js"),import(BASE+"firestore.js")]);
+  const app=a.initializeApp(CONFIG);auth=b.getAuth(app);db=c.getFirestore(app);F={...b,...c};
+  F.onAuthStateChanged(auth,async u=>{user=u;ready=false;state="";redraw();if(u){await pull();redraw()}});
+ }catch(e){loadFail=true;redraw()}
+})();
+})();
+</script>
 </body>
 </html>
